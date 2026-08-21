@@ -1,27 +1,20 @@
 import os
 import json
+import time
+import glob
+import requests
 from telebot import TeleBot
-from telebot.types import Message, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
+from telebot.types import ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
 import yt_dlp
 
 # ---------- КОНФИГ ----------
-BOT_TOKEN = "8600749498:AAFIISzHex52XzsP9NK0YuhKEDgkERhK29A"
-ADMIN_ID = 8989976939
+BOT_TOKEN = ""  # Замени на свой
+ADMIN_ID = 5034193635
 DOWNLOAD_DIR = "downloads"
 DATA_FILE = "data.json"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
-PROXY = None
-if PROXY:
-    from requests.sessions import Session
-    session = Session()
-    session.proxies = {"http": PROXY, "https": PROXY}
-else:
-    session = None
-
 bot = TeleBot(BOT_TOKEN)
-if session:
-    bot.session = session
 
 # ---------- ДАННЫЕ ----------
 def load_data():
@@ -68,454 +61,406 @@ def set_setting(key, value):
     all_data['settings'][key] = value
     save_data(all_data)
 
+def is_admin(chat_id):
+    return str(chat_id) == str(ADMIN_ID)
+
 # ---------- ЯЗЫКИ ----------
 LANGUAGES = {
     'ru': {
-        'start': "🎬 Привет! Я скачиваю видео без водяных знаков.\nОтправь ссылку на видео с TikTok, YouTube, Instagram, VK или Likee.\n\nИспользуй кнопки внизу для управления.",
-        'help': "📌 Как использовать:\n1. Отправь ссылку на видео\n2. Я скачаю и пришлю его без водяных знаков\n3. Для смены языка нажми кнопку «🌐 Язык»\n\nПоддерживаются: TikTok, YouTube, Instagram, VK, Likee.",
+        'start': "🎬 Привет! Я скачиваю видео без водяных знаков.\nОтправь ссылку на TikTok, YouTube, Instagram, VK или Likee.",
+        'help': "📌 Отправь ссылку на видео – скачаю в лучшем качестве.\nСмена языка – кнопка 🌐 Язык.",
         'not_link': "❌ Отправь ссылку на видео.",
-        'unsupported': "❌ Поддерживаются только TikTok, YouTube, Instagram, VK, Likee.",
+        'unsupported': "❌ Поддерживаются: TikTok, YouTube, Instagram, VK, Likee.",
         'loading': "⏳ Загружаю видео...",
         'done': "✅ Готово!",
         'error': "❌ Ошибка: {}",
-        'lang_changed': "🌐 Язык изменён на русский",
+        'lang_changed': "🌐 Язык изменён",
         'lang_prompt': "Выбери язык:",
         'menu_lang': "🌐 Язык",
         'menu_help': "❓ Помощь",
         'admin_panel': "👑 Админ-панель",
         'stats': "📊 Статистика",
         'broadcast': "📨 Рассылка",
-        'stats_text': "📊 Статистика бота:\n👥 Всего пользователей: {users}\n📥 Всего скачиваний: {downloads}\n\n🏆 Топ-5 по скачиваниям:\n{top}",
-        'broadcast_prompt': "Введите текст для рассылки (или /cancel для отмены):",
+        'stats_text': "📊 Статистика:\n👥 Пользователей: {users}\n📥 Скачиваний: {downloads}\n\n🏆 Топ-5:\n{top}",
+        'broadcast_prompt': "Введите текст для рассылки (или /cancel):",
         'broadcast_sent': "✅ Рассылка отправлена {count} пользователям.",
-        'broadcast_cancel': "❌ Рассылка отменена.",
-        'sub_required': "❌ Для скачивания видео подпишитесь на наш канал:",
+        'broadcast_cancel': "❌ Отменено.",
+        'sub_required': "❌ Подпишись на канал:",
         'sub_button': "📢 Подписаться",
-        'check_sub': "✅ Проверить подписку",
-        'sub_success': "✅ Подписка подтверждена! Теперь вы можете скачивать видео.",
-        'sub_fail': "❌ Вы ещё не подписаны.",
-        'channel_settings': "📢 Настройка канала",
-        'channel_current': "Текущие настройки:\nID: `{id}`\nСсылка: {link}\nПроверка включена: {status}",
-        'channel_change_id': "✏️ Введите новый ID канала (число с минусом):",
-        'channel_change_link': "✏️ Введите новую ссылку на канал:",
-        'channel_toggle_status': "🔄 Проверка подписки теперь {status}",
-        'channel_saved': "✅ Настройки сохранены.",
+        'check_sub': "✅ Проверить",
+        'sub_success': "✅ Подписка подтверждена!",
+        'sub_fail': "❌ Не подписан.",
+        'channel_settings': "📢 Настройки канала",
+        'channel_current': "ID: `{id}`\nСсылка: {link}\nПроверка: {status}",
+        'channel_change_id': "✏️ Введи новый ID (число с минусом):",
+        'channel_change_link': "✏️ Введи новую ссылку:",
+        'channel_toggle_status': "🔄 Проверка теперь {status}",
+        'channel_saved': "✅ Сохранено.",
         'channel_cancel': "❌ Отмена.",
+        'back': "🔙 Назад",
     },
     'en': {
-        'start': "🎬 Hi! I download videos without watermarks.\nSend a link from TikTok, YouTube, Instagram, VK or Likee.\n\nUse the buttons below to control.",
-        'help': "📌 How to use:\n1. Send a video link\n2. I'll download and send it without watermarks\n3. To change language, press «🌐 Language»\n\nSupported: TikTok, YouTube, Instagram, VK, Likee.",
+        'start': "🎬 Hi! I download videos without watermarks.\nSend a link from TikTok, YouTube, Instagram, VK or Likee.",
+        'help': "📌 Send a video link – I'll download in best quality.",
         'not_link': "❌ Send a video link.",
-        'unsupported': "❌ Only TikTok, YouTube, Instagram, VK, Likee are supported.",
+        'unsupported': "❌ Supported: TikTok, YouTube, Instagram, VK, Likee.",
         'loading': "⏳ Downloading video...",
         'done': "✅ Done!",
         'error': "❌ Error: {}",
-        'lang_changed': "🌐 Language changed to English",
+        'lang_changed': "🌐 Language changed",
         'lang_prompt': "Choose language:",
         'menu_lang': "🌐 Language",
         'menu_help': "❓ Help",
         'admin_panel': "👑 Admin panel",
         'stats': "📊 Statistics",
         'broadcast': "📨 Broadcast",
-        'stats_text': "📊 Bot stats:\n👥 Total users: {users}\n📥 Total downloads: {downloads}\n\n🏆 Top 5 by downloads:\n{top}",
-        'broadcast_prompt': "Enter broadcast message (or /cancel to abort):",
-        'broadcast_sent': "✅ Broadcast sent to {count} users.",
-        'broadcast_cancel': "❌ Broadcast cancelled.",
-        'sub_required': "❌ To download videos, subscribe to our channel:",
+        'stats_text': "📊 Stats:\n👥 Users: {users}\n📥 Downloads: {downloads}\n\n🏆 Top 5:\n{top}",
+        'broadcast_prompt': "Enter broadcast text (or /cancel):",
+        'broadcast_sent': "✅ Sent to {count} users.",
+        'broadcast_cancel': "❌ Cancelled.",
+        'sub_required': "❌ Subscribe to our channel:",
         'sub_button': "📢 Subscribe",
-        'check_sub': "✅ Check subscription",
-        'sub_success': "✅ Subscription confirmed! Now you can download videos.",
-        'sub_fail': "❌ You are not subscribed yet.",
+        'check_sub': "✅ Check",
+        'sub_success': "✅ Subscribed!",
+        'sub_fail': "❌ Not subscribed.",
         'channel_settings': "📢 Channel settings",
-        'channel_current': "Current settings:\nID: `{id}`\nLink: {link}\nCheck enabled: {status}",
-        'channel_change_id': "✏️ Enter new channel ID (negative number):",
-        'channel_change_link': "✏️ Enter new channel link:",
-        'channel_toggle_status': "🔄 Subscription check is now {status}",
-        'channel_saved': "✅ Settings saved.",
+        'channel_current': "ID: `{id}`\nLink: {link}\nCheck: {status}",
+        'channel_change_id': "✏️ Enter new ID (negative number):",
+        'channel_change_link': "✏️ Enter new link:",
+        'channel_toggle_status': "🔄 Check is now {status}",
+        'channel_saved': "✅ Saved.",
         'channel_cancel': "❌ Cancelled.",
+        'back': "🔙 Back",
     },
     'de': {
-        'start': "🎬 Hallo! Ich lade Videos ohne Wasserzeichen herunter.\nSende einen Link von TikTok, YouTube, Instagram, VK oder Likee.\n\nNutze die Tasten unten zur Steuerung.",
-        'help': "📌 So geht's:\n1. Sende einen Video-Link\n2. Ich lade es herunter und sende es ohne Wasserzeichen\n3. Zum Sprachwechsel drücke «🌐 Sprache»\n\nUnterstützt: TikTok, YouTube, Instagram, VK, Likee.",
+        'start': "🎬 Hallo! Ich lade Videos ohne Wasserzeichen herunter.\nSende einen Link von TikTok, YouTube, Instagram, VK oder Likee.",
+        'help': "📌 Sende einen Video-Link – ich lade in bester Qualität.",
         'not_link': "❌ Sende einen Video-Link.",
-        'unsupported': "❌ Nur TikTok, YouTube, Instagram, VK, Likee werden unterstützt.",
+        'unsupported': "❌ Unterstützt: TikTok, YouTube, Instagram, VK, Likee.",
         'loading': "⏳ Lade Video herunter...",
         'done': "✅ Fertig!",
         'error': "❌ Fehler: {}",
-        'lang_changed': "🌐 Sprache auf Deutsch geändert",
-        'lang_prompt': "Wähle eine Sprache:",
+        'lang_changed': "🌐 Sprache geändert",
+        'lang_prompt': "Wähle Sprache:",
         'menu_lang': "🌐 Sprache",
         'menu_help': "❓ Hilfe",
         'admin_panel': "👑 Admin-Bereich",
         'stats': "📊 Statistik",
         'broadcast': "📨 Rundmail",
-        'stats_text': "📊 Bot-Statistik:\n👥 Benutzer insgesamt: {users}\n📥 Downloads insgesamt: {downloads}\n\n🏆 Top 5 nach Downloads:\n{top}",
-        'broadcast_prompt': "Gib den Rundmail-Text ein (oder /cancel zum Abbrechen):",
-        'broadcast_sent': "✅ Rundmail an {count} Benutzer gesendet.",
-        'broadcast_cancel': "❌ Rundmail abgebrochen.",
-        'sub_required': "❌ Um Videos herunterzuladen, abonniere unseren Kanal:",
+        'stats_text': "📊 Statistik:\n👥 Nutzer: {users}\n📥 Downloads: {downloads}\n\n🏆 Top 5:\n{top}",
+        'broadcast_prompt': "Gib Rundmail-Text ein (oder /cancel):",
+        'broadcast_sent': "✅ An {count} Nutzer gesendet.",
+        'broadcast_cancel': "❌ Abgebrochen.",
+        'sub_required': "❌ Abonniere unseren Kanal:",
         'sub_button': "📢 Abonnieren",
-        'check_sub': "✅ Abo prüfen",
-        'sub_success': "✅ Abo bestätigt! Jetzt kannst du Videos herunterladen.",
-        'sub_fail': "❌ Du bist noch nicht abonniert.",
+        'check_sub': "✅ Prüfen",
+        'sub_success': "✅ Abonniert!",
+        'sub_fail': "❌ Nicht abonniert.",
         'channel_settings': "📢 Kanaleinstellungen",
-        'channel_current': "Aktuelle Einstellungen:\nID: `{id}`\nLink: {link}\nPrüfung aktiv: {status}",
-        'channel_change_id': "✏️ Gib die neue Kanal-ID ein (negative Zahl):",
-        'channel_change_link': "✏️ Gib den neuen Kanallink ein:",
-        'channel_toggle_status': "🔄 Aboprüfung ist jetzt {status}",
-        'channel_saved': "✅ Einstellungen gespeichert.",
+        'channel_current': "ID: `{id}`\nLink: {link}\nPrüfung: {status}",
+        'channel_change_id': "✏️ Neue ID (negative Zahl):",
+        'channel_change_link': "✏️ Neuen Link:",
+        'channel_toggle_status': "🔄 Prüfung ist jetzt {status}",
+        'channel_saved': "✅ Gespeichert.",
         'channel_cancel': "❌ Abgebrochen.",
-    },
-    'es': {
-        'start': "🎬 ¡Hola! Descargo videos sin marcas de agua.\nEnvía un enlace de TikTok, YouTube, Instagram, VK o Likee.\n\nUsa los botones de abajo para controlar.",
-        'help': "📌 Cómo usar:\n1. Envía un enlace de video\n2. Lo descargaré y te lo enviaré sin marcas de agua\n3. Para cambiar idioma, pulsa «🌐 Idioma»\n\nSoportados: TikTok, YouTube, Instagram, VK, Likee.",
-        'not_link': "❌ Envía un enlace de video.",
-        'unsupported': "❌ Solo se admiten TikTok, YouTube, Instagram, VK, Likee.",
-        'loading': "⏳ Descargando video...",
-        'done': "✅ ¡Listo!",
-        'error': "❌ Error: {}",
-        'lang_changed': "🌐 Idioma cambiado a español",
-        'lang_prompt': "Elige idioma:",
-        'menu_lang': "🌐 Idioma",
-        'menu_help': "❓ Ayuda",
-        'admin_panel': "👑 Panel admin",
-        'stats': "📊 Estadísticas",
-        'broadcast': "📨 Envío masivo",
-        'stats_text': "📊 Estadísticas del bot:\n👥 Usuarios totales: {users}\n📥 Descargas totales: {downloads}\n\n🏆 Top 5 por descargas:\n{top}",
-        'broadcast_prompt': "Ingresa el texto para el envío masivo (o /cancel para cancelar):",
-        'broadcast_sent': "✅ Envío masivo enviado a {count} usuarios.",
-        'broadcast_cancel': "❌ Envío masivo cancelado.",
-        'sub_required': "❌ Para descargar videos, suscríbete a nuestro canal:",
-        'sub_button': "📢 Suscribirse",
-        'check_sub': "✅ Verificar suscripción",
-        'sub_success': "✅ Suscripción confirmada! Ahora puedes descargar videos.",
-        'sub_fail': "❌ No estás suscrito aún.",
-        'channel_settings': "📢 Configuración del canal",
-        'channel_current': "Configuración actual:\nID: `{id}`\nEnlace: {link}\nVerificación activa: {status}",
-        'channel_change_id': "✏️ Introduce el nuevo ID del canal (número negativo):",
-        'channel_change_link': "✏️ Introduce el nuevo enlace del canal:",
-        'channel_toggle_status': "🔄 La verificación de suscripción ahora está {status}",
-        'channel_saved': "✅ Configuración guardada.",
-        'channel_cancel': "❌ Cancelado.",
-    },
-    'fr': {
-        'start': "🎬 Salut ! Je télécharge des vidéos sans filigrane.\nEnvoie un lien de TikTok, YouTube, Instagram, VK ou Likee.\n\nUtilise les boutons ci-dessous pour contrôler.",
-        'help': "📌 Comment utiliser :\n1. Envoie un lien vidéo\n2. Je le téléchargerai et te l'enverrai sans filigrane\n3. Pour changer de langue, appuie sur «🌐 Langue»\n\nSupportés : TikTok, YouTube, Instagram, VK, Likee.",
-        'not_link': "❌ Envoie un lien vidéo.",
-        'unsupported': "❌ Seuls TikTok, YouTube, Instagram, VK, Likee sont pris en charge.",
-        'loading': "⏳ Téléchargement de la vidéo...",
-        'done': "✅ Terminé !",
-        'error': "❌ Erreur : {}",
-        'lang_changed': "🌐 Langue changée en français",
-        'lang_prompt': "Choisis la langue :",
-        'menu_lang': "🌐 Langue",
-        'menu_help': "❓ Aide",
-        'admin_panel': "👑 Panneau admin",
-        'stats': "📊 Statistiques",
-        'broadcast': "📨 Diffusion",
-        'stats_text': "📊 Statistiques du bot :\n👥 Utilisateurs total : {users}\n📥 Téléchargements total : {downloads}\n\n🏆 Top 5 par téléchargements :\n{top}",
-        'broadcast_prompt': "Entrez le message à diffuser (ou /cancel pour annuler) :",
-        'broadcast_sent': "✅ Diffusion envoyée à {count} utilisateurs.",
-        'broadcast_cancel': "❌ Diffusion annulée.",
-        'sub_required': "❌ Pour télécharger des vidéos, abonnez-vous à notre chaîne :",
-        'sub_button': "📢 S'abonner",
-        'check_sub': "✅ Vérifier l'abonnement",
-        'sub_success': "✅ Abonnement confirmé ! Vous pouvez maintenant télécharger des vidéos.",
-        'sub_fail': "❌ Vous n'êtes pas encore abonné.",
-        'channel_settings': "📢 Paramètres de la chaîne",
-        'channel_current': "Paramètres actuels :\nID : `{id}`\nLien : {link}\nVérification activée : {status}",
-        'channel_change_id': "✏️ Entrez le nouvel ID de la chaîne (nombre négatif) :",
-        'channel_change_link': "✏️ Entrez le nouveau lien de la chaîne :",
-        'channel_toggle_status': "🔄 La vérification d'abonnement est maintenant {status}",
-        'channel_saved': "✅ Paramètres enregistrés.",
-        'channel_cancel': "❌ Annulé.",
+        'back': "🔙 Zurück",
     }
 }
 
-# ---------- ВСПОМОГАТЕЛЬНЫЕ ----------
-def get_user_lang(chat_id):
-    data = get_user_data(chat_id)
-    return data['lang']
+def get_text(chat_id, key):
+    lang = get_user_data(chat_id).get('lang', 'ru')
+    return LANGUAGES.get(lang, LANGUAGES['ru']).get(key, key)
 
-def set_user_lang(chat_id, lang):
-    data = get_user_data(chat_id)
-    data['lang'] = lang
-    save_user_data(chat_id, data)
-
-def increment_user_downloads(chat_id):
-    data = get_user_data(chat_id)
-    data['count'] += 1
-    data['last_use'] = 0
-    save_user_data(chat_id, data)
-
-# ---------- ПРОВЕРКА ПОДПИСКИ ----------
-def check_subscription(user_id):
-    if not get_setting('channel_check_enabled'):
-        return True
+# ---------- ФУНКЦИЯ РАСКРЫТИЯ КОРОТКИХ ССЫЛОК ----------
+def expand_tiktok_url(short_url):
     try:
+        resp = requests.get(short_url, timeout=10, allow_redirects=True)
+        return resp.url
+    except:
+        return short_url
+
+# ---------- КЛАВИАТУРА ----------
+def build_menu(chat_id):
+    markup = ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+    markup.add(
+        KeyboardButton(get_text(chat_id, 'menu_lang')),
+        KeyboardButton(get_text(chat_id, 'menu_help'))
+    )
+    if is_admin(chat_id):
+        markup.add(KeyboardButton(get_text(chat_id, 'admin_panel')))
+    return markup
+
+# ---------- ОБРАБОТЧИКИ КОМАНД ----------
+@bot.message_handler(commands=['start', 'help'])
+def cmd_start(message):
+    chat_id = message.chat.id
+    bot.send_message(chat_id, get_text(chat_id, 'start'), reply_markup=build_menu(chat_id))
+
+@bot.message_handler(commands=['cancel'])
+def cmd_cancel(message):
+    chat_id = message.chat.id
+    if is_admin(chat_id):
+        for key in ['broadcast_msg', 'awaiting_channel_id', 'awaiting_channel_link']:
+            if key in all_data['settings']:
+                del all_data['settings'][key]
+                save_data(all_data)
+        bot.send_message(chat_id, get_text(chat_id, 'channel_cancel'), reply_markup=build_menu(chat_id))
+    else:
+        bot.send_message(chat_id, "Не для тебя.")
+
+@bot.message_handler(func=lambda m: m.text == get_text(m.chat.id, 'menu_help'))
+def menu_help(m):
+    bot.send_message(m.chat.id, get_text(m.chat.id, 'help'), reply_markup=build_menu(m.chat.id))
+
+@bot.message_handler(func=lambda m: m.text == get_text(m.chat.id, 'menu_lang'))
+def menu_lang(m):
+    markup = InlineKeyboardMarkup(row_width=3)
+    markup.add(
+        InlineKeyboardButton("🇷🇺 Русский", callback_data="lang_ru"),
+        InlineKeyboardButton("🇬🇧 English", callback_data="lang_en"),
+        InlineKeyboardButton("🇩🇪 Deutsch", callback_data="lang_de")
+    )
+    bot.send_message(m.chat.id, get_text(m.chat.id, 'lang_prompt'), reply_markup=markup)
+
+@bot.message_handler(func=lambda m: m.text == get_text(m.chat.id, 'admin_panel'))
+def menu_admin(m):
+    if not is_admin(m.chat.id): return
+    markup = ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+    markup.add(
+        KeyboardButton(get_text(m.chat.id, 'stats')),
+        KeyboardButton(get_text(m.chat.id, 'broadcast')),
+        KeyboardButton(get_text(m.chat.id, 'channel_settings')),
+        KeyboardButton(get_text(m.chat.id, 'back'))
+    )
+    bot.send_message(m.chat.id, "👑 Админка:", reply_markup=markup)
+
+@bot.message_handler(func=lambda m: m.text == get_text(m.chat.id, 'stats'))
+def admin_stats(m):
+    if not is_admin(m.chat.id): return
+    users = all_data['users']
+    total = len(users)
+    downloads = sum(u.get('count', 0) for u in users.values())
+    top = sorted(users.items(), key=lambda x: x[1].get('count', 0), reverse=True)[:5]
+    top_text = "\n".join([f"{i+1}. {u[1].get('name','Unknown')} – {u[1].get('count',0)}" for i,u in enumerate(top)]) or "Нет данных"
+    bot.send_message(m.chat.id, get_text(m.chat.id, 'stats_text').format(users=total, downloads=downloads, top=top_text), reply_markup=build_menu(m.chat.id))
+
+@bot.message_handler(func=lambda m: m.text == get_text(m.chat.id, 'broadcast'))
+def admin_broadcast(m):
+    if not is_admin(m.chat.id): return
+    bot.send_message(m.chat.id, get_text(m.chat.id, 'broadcast_prompt'))
+    all_data['settings']['broadcast_msg'] = True
+    save_data(all_data)
+
+@bot.message_handler(func=lambda m: m.text == get_text(m.chat.id, 'channel_settings'))
+def admin_channel_settings(m):
+    if not is_admin(m.chat.id): return
+    ch_id = get_setting('channel_id')
+    ch_link = get_setting('channel_link')
+    ch_enabled = get_setting('channel_check_enabled')
+    status = "✅ Вкл" if ch_enabled else "❌ Выкл"
+    text = get_text(m.chat.id, 'channel_current').format(id=ch_id, link=ch_link, status=status)
+    markup = InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        InlineKeyboardButton("✏️ ID", callback_data="channel_change_id"),
+        InlineKeyboardButton("✏️ Ссылка", callback_data="channel_change_link"),
+        InlineKeyboardButton("🔄 Переключить", callback_data="channel_toggle"),
+        InlineKeyboardButton("🔙 Назад", callback_data="admin_back")
+    )
+    bot.send_message(m.chat.id, text, reply_markup=markup, parse_mode='Markdown')
+
+@bot.message_handler(func=lambda m: m.text == get_text(m.chat.id, 'back'))
+def back_to_main(m):
+    bot.send_message(m.chat.id, "Главное меню", reply_markup=build_menu(m.chat.id))
+
+# ---------- CALLBACK ----------
+@bot.callback_query_handler(func=lambda call: True)
+def callback_query(call):
+    chat_id = call.message.chat.id
+    data = call.data
+
+    if data.startswith('lang_'):
+        lang = data.split('_')[1]
+        user = get_user_data(chat_id)
+        user['lang'] = lang
+        save_user_data(chat_id, user)
+        bot.answer_callback_query(call.id, get_text(chat_id, 'lang_changed'))
+        bot.edit_message_text(get_text(chat_id, 'start'), chat_id, call.message.message_id, reply_markup=build_menu(chat_id))
+        return
+
+    if data == 'check_sub':
         channel_id = get_setting('channel_id')
-        member = bot.get_chat_member(channel_id, user_id)
-        return member.status in ['member', 'administrator', 'creator']
-    except Exception as e:
-        print(f"[Ошибка проверки подписки] {e}")
-        return False
-
-def subscription_keyboard(lang):
-    markup = InlineKeyboardMarkup()
-    markup.add(
-        InlineKeyboardButton(LANGUAGES[lang]['sub_button'], url=get_setting('channel_link')),
-        InlineKeyboardButton(LANGUAGES[lang]['check_sub'], callback_data='check_sub')
-    )
-    return markup
-
-# ---------- КЛАВИАТУРЫ ----------
-def main_menu(lang):
-    markup = ReplyKeyboardMarkup(row_width=2, resize_keyboard=True)
-    btn_lang = KeyboardButton(LANGUAGES[lang]['menu_lang'])
-    btn_help = KeyboardButton(LANGUAGES[lang]['menu_help'])
-    markup.add(btn_lang, btn_help)
-    return markup
-
-def admin_menu(lang):
-    markup = InlineKeyboardMarkup(row_width=2)
-    markup.add(
-        InlineKeyboardButton(LANGUAGES[lang]['stats'], callback_data='admin_stats'),
-        InlineKeyboardButton(LANGUAGES[lang]['broadcast'], callback_data='admin_broadcast'),
-        InlineKeyboardButton(LANGUAGES[lang]['channel_settings'], callback_data='admin_channel')
-    )
-    return markup
-
-def channel_settings_keyboard(lang):
-    markup = InlineKeyboardMarkup(row_width=2)
-    markup.add(
-        InlineKeyboardButton("✏️ ID канала", callback_data='channel_change_id'),
-        InlineKeyboardButton("✏️ Ссылка", callback_data='channel_change_link'),
-        InlineKeyboardButton("🔄 Вкл/Выкл проверку", callback_data='channel_toggle'),
-        InlineKeyboardButton("🔙 Назад", callback_data='admin_back')
-    )
-    return markup
-
-# ---------- ОБРАБОТЧИКИ ----------
-@bot.message_handler(commands=['start'])
-def start_cmd(message: Message):
-    chat_id = message.chat.id
-    lang = get_user_lang(chat_id)
-    bot.send_message(chat_id, LANGUAGES[lang]['start'], reply_markup=main_menu(lang))
-
-@bot.message_handler(commands=['admin'])
-def admin_cmd(message: Message):
-    chat_id = message.chat.id
-    if chat_id != ADMIN_ID:
-        bot.reply_to(message, "❌ У вас нет прав администратора.")
-        return
-    lang = get_user_lang(chat_id)
-    bot.send_message(chat_id, "👑 Админ-панель", reply_markup=admin_menu(lang))
-
-@bot.message_handler(commands=['stats'])
-def stats_cmd(message: Message):
-    chat_id = message.chat.id
-    if chat_id != ADMIN_ID:
-        bot.reply_to(message, "❌ У вас нет прав администратора.")
-        return
-    lang = get_user_lang(chat_id)
-    users_count = len(all_data['users'])
-    total_downloads = sum(user['count'] for user in all_data['users'].values())
-    sorted_users = sorted(all_data['users'].items(), key=lambda x: x[1]['count'], reverse=True)[:5]
-    top_lines = []
-    for i, (uid, data) in enumerate(sorted_users, 1):
-        top_lines.append(f"{i}. ID {uid} — {data['count']} скачиваний")
-    top_text = "\n".join(top_lines) if top_lines else "—"
-    stats_text = LANGUAGES[lang]['stats_text'].format(users=users_count, downloads=total_downloads, top=top_text)
-    bot.send_message(chat_id, stats_text)
-
-@bot.message_handler(commands=['broadcast'])
-def broadcast_cmd(message: Message):
-    chat_id = message.chat.id
-    if chat_id != ADMIN_ID:
-        bot.reply_to(message, "❌ У вас нет прав администратора.")
-        return
-    lang = get_user_lang(chat_id)
-    bot.send_message(chat_id, LANGUAGES[lang]['broadcast_prompt'])
-    bot.register_next_step_handler(message, broadcast_process)
-
-def broadcast_process(message: Message):
-    chat_id = message.chat.id
-    if message.text == '/cancel':
-        lang = get_user_lang(chat_id)
-        bot.send_message(chat_id, LANGUAGES[lang]['broadcast_cancel'])
-        return
-    text = message.text
-    count = 0
-    for uid in all_data['users'].keys():
         try:
-            bot.send_message(int(uid), text)
-            count += 1
+            member = bot.get_chat_member(channel_id, chat_id)
+            if member.status in ('left','kicked'):
+                bot.answer_callback_query(call.id, get_text(chat_id, 'sub_fail'), show_alert=True)
+            else:
+                bot.answer_callback_query(call.id, get_text(chat_id, 'sub_success'), show_alert=True)
         except:
-            pass
-    lang = get_user_lang(chat_id)
-    bot.send_message(chat_id, LANGUAGES[lang]['broadcast_sent'].format(count=count))
-
-@bot.message_handler(func=lambda msg: msg.text in [LANGUAGES[lang]['menu_lang'] for lang in LANGUAGES] + [LANGUAGES[lang]['menu_help'] for lang in LANGUAGES])
-def menu_buttons(message: Message):
-    chat_id = message.chat.id
-    lang = get_user_lang(chat_id)
-    text = message.text
-    if text == LANGUAGES[lang]['menu_lang']:
-        inline = InlineKeyboardMarkup(row_width=2)
-        inline.add(
-            InlineKeyboardButton('🇷🇺 Русский', callback_data='lang_ru'),
-            InlineKeyboardButton('🇬🇧 English', callback_data='lang_en'),
-            InlineKeyboardButton('🇩🇪 Deutsch', callback_data='lang_de'),
-            InlineKeyboardButton('🇪🇸 Español', callback_data='lang_es'),
-            InlineKeyboardButton('🇫🇷 Français', callback_data='lang_fr')
-        )
-        bot.send_message(chat_id, LANGUAGES[lang]['lang_prompt'], reply_markup=inline)
-    elif text == LANGUAGES[lang]['menu_help']:
-        bot.send_message(chat_id, LANGUAGES[lang]['help'])
-
-@bot.callback_query_handler(func=lambda call: call.data.startswith('lang_'))
-def language_callback(call):
-    chat_id = call.message.chat.id
-    lang_code = call.data.split('_')[1]
-    set_user_lang(chat_id, lang_code)
-    new_lang = get_user_lang(chat_id)
-    bot.edit_message_text(LANGUAGES[new_lang]['lang_changed'], chat_id, call.message.message_id)
-    bot.send_message(chat_id, LANGUAGES[new_lang]['start'], reply_markup=main_menu(new_lang))
-
-@bot.callback_query_handler(func=lambda call: call.data.startswith('admin_'))
-def admin_callback(call):
-    chat_id = call.message.chat.id
-    if chat_id != ADMIN_ID:
-        bot.answer_callback_query(call.id, "❌ Нет прав", show_alert=True)
+            bot.answer_callback_query(call.id, "Ошибка проверки", show_alert=True)
         return
-    lang = get_user_lang(chat_id)
-    if call.data == 'admin_stats':
-        users_count = len(all_data['users'])
-        total_downloads = sum(user['count'] for user in all_data['users'].values())
-        sorted_users = sorted(all_data['users'].items(), key=lambda x: x[1]['count'], reverse=True)[:5]
-        top_lines = []
-        for i, (uid, data) in enumerate(sorted_users, 1):
-            top_lines.append(f"{i}. ID {uid} — {data['count']} скачиваний")
-        top_text = "\n".join(top_lines) if top_lines else "—"
-        stats_text = LANGUAGES[lang]['stats_text'].format(users=users_count, downloads=total_downloads, top=top_text)
-        bot.send_message(chat_id, stats_text)
-    elif call.data == 'admin_broadcast':
-        bot.send_message(chat_id, LANGUAGES[lang]['broadcast_prompt'])
-        bot.register_next_step_handler(call.message, broadcast_process)
-    elif call.data == 'admin_channel':
-        show_channel_settings(call.message)
-    elif call.data == 'admin_back':
-        bot.edit_message_text("👑 Админ-панель", chat_id, call.message.message_id, reply_markup=admin_menu(lang))
-    elif call.data == 'channel_change_id':
-        bot.edit_message_text("✏️ Введите новый ID канала (число с минусом):", chat_id, call.message.message_id)
-        bot.register_next_step_handler(call.message, process_channel_id)
-    elif call.data == 'channel_change_link':
-        bot.edit_message_text("✏️ Введите новую ссылку на канал:", chat_id, call.message.message_id)
-        bot.register_next_step_handler(call.message, process_channel_link)
-    elif call.data == 'channel_toggle':
+
+    if data == 'admin_back':
+        bot.edit_message_reply_markup(chat_id, call.message.message_id, reply_markup=None)
+        bot.send_message(chat_id, "👑 Админка:", reply_markup=build_menu(chat_id))
+        return
+
+    if data == 'channel_change_id':
+        bot.send_message(chat_id, get_text(chat_id, 'channel_change_id'))
+        all_data['settings']['awaiting_channel_id'] = True
+        save_data(all_data)
+        bot.answer_callback_query(call.id)
+        return
+
+    if data == 'channel_change_link':
+        bot.send_message(chat_id, get_text(chat_id, 'channel_change_link'))
+        all_data['settings']['awaiting_channel_link'] = True
+        save_data(all_data)
+        bot.answer_callback_query(call.id)
+        return
+
+    if data == 'channel_toggle':
         new_status = not get_setting('channel_check_enabled')
         set_setting('channel_check_enabled', new_status)
         status_text = "включена" if new_status else "отключена"
-        bot.answer_callback_query(call.id, f"Проверка {status_text}")
-        show_channel_settings(call.message)
+        bot.answer_callback_query(call.id, get_text(chat_id, 'channel_toggle_status').format(status=status_text))
+        ch_id = get_setting('channel_id')
+        ch_link = get_setting('channel_link')
+        ch_enabled = get_setting('channel_check_enabled')
+        status = "✅ Вкл" if ch_enabled else "❌ Выкл"
+        text = get_text(chat_id, 'channel_current').format(id=ch_id, link=ch_link, status=status)
+        markup = InlineKeyboardMarkup(row_width=2)
+        markup.add(
+            InlineKeyboardButton("✏️ ID", callback_data="channel_change_id"),
+            InlineKeyboardButton("✏️ Ссылка", callback_data="channel_change_link"),
+            InlineKeyboardButton("🔄 Переключить", callback_data="channel_toggle"),
+            InlineKeyboardButton("🔙 Назад", callback_data="admin_back")
+        )
+        bot.edit_message_text(text, chat_id, call.message.message_id, reply_markup=markup, parse_mode='Markdown')
+        return
 
-@bot.callback_query_handler(func=lambda call: call.data == 'check_sub')
-def check_sub_callback(call):
-    chat_id = call.message.chat.id
-    user_id = call.from_user.id
-    lang = get_user_lang(chat_id)
-    if check_subscription(user_id):
-        bot.answer_callback_query(call.id, "✅ Подписка подтверждена!")
-        bot.edit_message_text(LANGUAGES[lang]['sub_success'], chat_id, call.message.message_id)
-        bot.send_message(chat_id, LANGUAGES[lang]['start'], reply_markup=main_menu(lang))
-    else:
-        bot.answer_callback_query(call.id, LANGUAGES[lang]['sub_fail'], show_alert=True)
-
-def show_channel_settings(message):
+# ---------- ОСНОВНОЙ ОБРАБОТЧИК (только видео) ----------
+@bot.message_handler(func=lambda message: True)
+def handle_message(message):
     chat_id = message.chat.id
-    lang = get_user_lang(chat_id)
-    status = "включена" if get_setting('channel_check_enabled') else "отключена"
-    text = LANGUAGES[lang]['channel_current'].format(
-        id=get_setting('channel_id'),
-        link=get_setting('channel_link'),
-        status=status
-    )
-    bot.edit_message_text(text, chat_id, message.message_id, parse_mode='Markdown', reply_markup=channel_settings_keyboard(lang))
+    text = message.text
+    if not text:
+        return
 
-def process_channel_id(message):
-    chat_id = message.chat.id
-    lang = get_user_lang(chat_id)
-    try:
-        new_id = int(message.text.strip())
-        if new_id >= 0:
-            bot.reply_to(message, "❌ ID канала должен быть отрицательным (начинаться с -100).")
+    # Админские состояния
+    if is_admin(chat_id):
+        if all_data['settings'].get('awaiting_channel_id'):
+            try:
+                new_id = int(text.strip())
+                set_setting('channel_id', new_id)
+                bot.send_message(chat_id, get_text(chat_id, 'channel_saved'), reply_markup=build_menu(chat_id))
+            except:
+                bot.send_message(chat_id, "❌ Не число.")
+            del all_data['settings']['awaiting_channel_id']
+            save_data(all_data)
             return
-        set_setting('channel_id', new_id)
-        bot.reply_to(message, LANGUAGES[lang]['channel_saved'])
-        bot.send_message(chat_id, "👑 Админ-панель", reply_markup=admin_menu(lang))
-    except ValueError:
-        bot.reply_to(message, "❌ Некорректный ID. Введите число.")
 
-def process_channel_link(message):
-    chat_id = message.chat.id
-    lang = get_user_lang(chat_id)
-    new_link = message.text.strip()
-    if not new_link.startswith('http'):
-        bot.reply_to(message, "❌ Ссылка должна начинаться с http:// или https://")
+        if all_data['settings'].get('awaiting_channel_link'):
+            new_link = text.strip()
+            if new_link.startswith(('https://t.me/', 't.me/')):
+                set_setting('channel_link', new_link)
+                bot.send_message(chat_id, get_text(chat_id, 'channel_saved'), reply_markup=build_menu(chat_id))
+            else:
+                bot.send_message(chat_id, "❌ Некорректная ссылка.")
+            del all_data['settings']['awaiting_channel_link']
+            save_data(all_data)
+            return
+
+        if all_data['settings'].get('broadcast_msg'):
+            msg = text
+            count = 0
+            for uid in all_data['users']:
+                try:
+                    bot.send_message(int(uid), msg)
+                    count += 1
+                    time.sleep(0.05)
+                except:
+                    pass
+            bot.send_message(chat_id, get_text(chat_id, 'broadcast_sent').format(count=count), reply_markup=build_menu(chat_id))
+            del all_data['settings']['broadcast_msg']
+            save_data(all_data)
+            return
+
+    # Проверка подписки
+    if get_setting('channel_check_enabled'):
+        try:
+            member = bot.get_chat_member(get_setting('channel_id'), chat_id)
+            if member.status in ('left','kicked'):
+                markup = InlineKeyboardMarkup()
+                markup.add(
+                    InlineKeyboardButton(get_text(chat_id, 'sub_button'), url=get_setting('channel_link')),
+                    InlineKeyboardButton(get_text(chat_id, 'check_sub'), callback_data='check_sub')
+                )
+                bot.reply_to(message, get_text(chat_id, 'sub_required'), reply_markup=markup)
+                return
+        except:
+            pass
+
+    # Проверяем, что это ссылка
+    if not (text.startswith('http://') or text.startswith('https://')):
+        bot.reply_to(message, get_text(chat_id, 'not_link'))
         return
-    set_setting('channel_link', new_link)
-    bot.reply_to(message, LANGUAGES[lang]['channel_saved'])
-    bot.send_message(chat_id, "👑 Админ-панель", reply_markup=admin_menu(lang))
 
-# ---------- ОБРАБОТЧИК ВИДЕО ----------
-@bot.message_handler(func=lambda msg: msg.text and (msg.text.startswith('http://') or msg.text.startswith('https://')))
-def handle_video_link(message: Message):
-    chat_id = message.chat.id
-    lang = get_user_lang(chat_id)
-    text = message.text.strip()
+    # Раскрываем короткие ссылки TikTok
+    if 'vt.tiktok.com' in text:
+        text = expand_tiktok_url(text)
 
-    if not check_subscription(chat_id):
-        bot.reply_to(message, LANGUAGES[lang]['sub_required'], reply_markup=subscription_keyboard(lang))
+    # Проверяем поддерживаемые домены
+    supported = ['tiktok.com', 'youtube.com', 'youtu.be', 'instagram.com', 'vk.com', 'likee.com']
+    if not any(d in text.lower() for d in supported):
+        bot.reply_to(message, get_text(chat_id, 'unsupported'))
         return
 
-    domains = ['tiktok.com', 'youtube.com', 'youtu.be', 'instagram.com',
-               'vk.com', 'vkontakte.ru', 'likee.com', 'likee.video']
-    if not any(domain in text for domain in domains):
-        bot.reply_to(message, LANGUAGES[lang]['unsupported'])
-        return
-
-    status_msg = bot.reply_to(message, LANGUAGES[lang]['loading'])
-
-    ydl_opts = {
-        'outtmpl': f'{DOWNLOAD_DIR}/%(title)s.%(ext)s',
-        'quiet': True,
-        'no_warnings': True,
-        'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
-        'merge_output_format': 'mp4',
-        'postprocessors': [{'key': 'FFmpegVideoConvertor', 'preferedformat': 'mp4'}],
-    }
+    bot.reply_to(message, get_text(chat_id, 'loading'))
 
     try:
+        # Скачиваем видео через yt-dlp
+        unique_id = f"{chat_id}_{int(time.time())}"
+        outtmpl = os.path.join(DOWNLOAD_DIR, f"{unique_id}.%(ext)s")
+        ydl_opts = {
+            'outtmpl': outtmpl,
+            'quiet': True,
+            'no_warnings': True,
+            'ignoreerrors': True,
+            'format': 'best[ext=mp4]/best',  # лучшее mp4 или любое другое
+            'merge_output_format': 'mp4',
+        }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(text, download=True)
-            filename = ydl.prepare_filename(info)
-            if not os.path.exists(filename):
-                for f in os.listdir(DOWNLOAD_DIR):
-                    if f.startswith(info.get('title', '')):
-                        filename = os.path.join(DOWNLOAD_DIR, f)
-                        break
+            ydl.download([text])
 
-        with open(filename, 'rb') as f:
-            bot.send_video(chat_id, f, caption=LANGUAGES[lang]['done'])
+        # Ищем скачанные файлы
+        files = glob.glob(os.path.join(DOWNLOAD_DIR, f"{unique_id}.*"))
+        if not files:
+            bot.reply_to(message, get_text(chat_id, 'error').format("Файл не найден"))
+            return
 
-        os.remove(filename)
-        bot.delete_message(chat_id, status_msg.message_id)
-        increment_user_downloads(chat_id)
+        for filepath in files:
+            if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
+                with open(filepath, 'rb') as f:
+                    # Отправляем как видео
+                    bot.send_video(chat_id, f, caption=get_text(chat_id, 'done'))
+                os.remove(filepath)
+            else:
+                bot.send_message(chat_id, get_text(chat_id, 'error').format("Файл повреждён"))
+
+        # Обновляем статистику
+        user_data = get_user_data(chat_id)
+        user_data['count'] = user_data.get('count', 0) + 1
+        user_data['last_use'] = int(time.time())
+        if message.from_user.username:
+            user_data['name'] = f"@{message.from_user.username}"
+        elif message.from_user.first_name:
+            user_data['name'] = message.from_user.first_name
+        save_user_data(chat_id, user_data)
 
     except Exception as e:
-        bot.edit_message_text(LANGUAGES[lang]['error'].format(str(e)), chat_id, status_msg.message_id)
+        bot.reply_to(message, get_text(chat_id, 'error').format(str(e)))
 
 # ---------- ЗАПУСК ----------
-if __name__ == "__main__":
-    print("Бот запущен с проверкой подписки на канал и админ-панелью.")
+if __name__ == '__main__':
+    print("Бот запущен (только видео)...")
     bot.infinity_polling()
